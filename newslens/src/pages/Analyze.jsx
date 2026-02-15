@@ -1,192 +1,206 @@
-
 import axios from "axios";
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import "../styles/analyze.css";
-import { useLocation } from "react-router-dom";
-
 
 export const Analyze = () => {
 
-    const token = localStorage.getItem("token");
-    const isLoggedIn = !!token;
+  const token = localStorage.getItem("token");
+  const isLoggedIn = !!token;
 
-    const location = useLocation();
+  const navigate = useNavigate();
+  const location = useLocation();
 
-    const navigate = useNavigate();
-    const MAX_FREE_USES = 2;
+  const MAX_FREE_USES = 2;
 
-    const [usage, setUsage] = useState(0);
-    const [url, setUrl] = useState("");
-    const [loading, setLoading] = useState(false);
-    const [result, setResult] = useState(null);
-    const [error, setError] = useState("");
+  const [usage, setUsage] = useState(0);
+  const [url, setUrl] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
 
+  // Load free usage
+  useEffect(() => {
+    const storedUsage = localStorage.getItem("usageCount");
+    if (storedUsage) {
+      setUsage(Number(storedUsage));
+    }
+  }, []);
 
-    useEffect(() => {
-        const storedUsage = localStorage.getItem("usageCount");
+  // Load analysis from history click
+  useEffect(() => {
+    if (location.state?.analysis) {
+      setResult(location.state.analysis);
+    }
+  }, [location.state]);
 
-        if (storedUsage) {
-            setUsage(Number(storedUsage));
-        }
-    }, []);
+  const handleAnalyze = async () => {
 
-    useEffect(() => {
-        if (location.state?.analysis) {
-            setResult(location.state.analysis);
-        }
-    }, [location.state]);
-
-    if (!isLoggedIn) {
-        navigate("/login");
-        return;
+    if (!url) {
+      setError("Please enter a URL");
+      return;
     }
 
-    const handleAnalyze = async () => {
+    // ✅ FREEMIUM LOGIC
+    if (!isLoggedIn && usage >= MAX_FREE_USES) {
+      navigate("/login");
+      return;
+    }
 
-        if (!url) {
-            setError("Please enter a URL");
-            return;
-        }
+    try {
+      setLoading(true);
+      setError("");
 
-        try {
-            setLoading(true);
-            setError("");
+      const response = await axios.post(
+        "http://localhost:5000/api/analyze",
+        { url },
+        isLoggedIn
+          ? {
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            }
+          : {}
+      );
 
-            const response = await axios.post(
-                "http://localhost:5000/api/analyze",
-                { url },
-                {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                }
-            );
+      setResult(response.data);
 
+      // update free usage
+      if (!isLoggedIn) {
+        const newUsage = usage + 1;
+        setUsage(newUsage);
+        localStorage.setItem("usageCount", newUsage);
+      }
 
-            setResult(response.data);
-            setLoading(false);
-            console.log("Sending request...")
+    } catch (err) {
+      setError("Analysis failed. Please try again.");
+    }
 
-        } catch (err) {
-            setLoading(false);
-            setError("Analysis failed. Please try again.");
-        }
-    };
+    setLoading(false);
+  };
 
-    return (
-        <div className="analyze-container">
-            <div className="analyze-card">
+  return (
+    <div className="analyze-container">
+      <div className="analyze-card">
 
-                <h2 className="analyze-title">Analyze News Article</h2>
+        <h2 className="analyze-title">Analyze News Article</h2>
 
-                <input
-                    type="text"
-                    placeholder="Paste news article URL"
-                    className="analyze-input"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                />
+        <input
+          type="text"
+          placeholder="Paste news article URL"
+          className="analyze-input"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
 
+        <button
+          className="analyze-button"
+          onClick={handleAnalyze}
+        >
+          Analyze
+        </button>
 
-                <button
-                    className="analyze-button"
-                    onClick={handleAnalyze}
-                >
-                    Analyze
-                </button>
-                <br />
-                {loading && <p>Analyzing article...</p>}
+        {loading && <p>Analyzing article...</p>}
+        {error && <p className="error-message">{error}</p>}
 
-                {error && <p className="error-message">{error}</p>}
+        {result && (
+          <div className="result-box">
 
-                {result && (
-                    <div className="result-box">
-                        <div className="bias-section">
-                            <h4>Bias Analysis</h4>
-                            <p className="bias-text">{result.bias_analysis}</p>
+            {/* ================= TITLE ================= */}
+            <h3 className="result-title">{result.title}</h3>
 
-                            {(() => {
-                                const names =
-                                    result.key_points.join(" ").match(/[A-Z][a-z]+ [A-Z][a-z]+/g) || [];
+            {/* ================= BIAS SECTION ================= */}
+            {result.key_points && result.bias_analysis && (
+              <div className="bias-section">
 
-                                const uniqueNames = [...new Set(names)].slice(0, 2);
+                <h4>Bias Analysis</h4>
+                <p className="bias-text">{result.bias_analysis}</p>
 
-                                const leftName = uniqueNames[0] || "Side A";
-                                const rightName = uniqueNames[1] || "Side B";
+                {(() => {
 
-                                let percentage = 0; // -100 (left) to +100 (right)
+                  const text = result.key_points.join(" ");
+                  const names =
+                    text.match(/[A-Z][a-z]+ [A-Z][a-z]+/g) || [];
 
-                                if (result.bias_analysis.toLowerCase().includes("critical of")) {
-                                    percentage = -60; // critical of first person = toward second
-                                }
-                                else if (result.bias_analysis.toLowerCase().includes("support")) {
-                                    percentage = 60;
-                                }
-                                else {
-                                    percentage = 0; // neutral
-                                }
+                  const uniqueNames = [...new Set(names)].slice(0, 2);
 
+                  const leftName = uniqueNames[0] || "Side A";
+                  const rightName = uniqueNames[1] || "Side B";
 
-                                return (
-                                    <div className="bias-wrapper">
+                  let percentage = 0;
 
-                                        <div className="bias-header">
-                                            <span>{leftName}</span>
-                                            <span>{rightName}</span>
-                                        </div>
+                  if (result.bias_analysis.toLowerCase().includes(leftName.toLowerCase())) {
+                    percentage = -70;
+                  } else if (result.bias_analysis.toLowerCase().includes(rightName.toLowerCase())) {
+                    percentage = 70;
+                  } else {
+                    percentage = 0;
+                  }
 
-                                        <div className="bias-bar">
+                  return (
+                    <div className="bias-wrapper">
 
-                                            <div
-                                                className="bias-fill"
-                                                style={{
-                                                    left: percentage >= 0 ? "50%" : `${50 + percentage / 2}%`,
-                                                    width: `${Math.abs(percentage) / 2}%`
-                                                }}
-                                            ></div>
-                                            <div
-                                                className="bias-indicator"
-                                                style={{
-                                                    left: `${50 + percentage / 2}%`
-                                                }}
-                                            ></div>
-                                        </div>
+                      <div className="bias-header">
+                        <span>{leftName}</span>
+                        <span>{rightName}</span>
+                      </div>
 
-                                        <div className="bias-percentage">
-                                            {percentage === 0
-                                                ? "Neutral"
-                                                : `${Math.abs(percentage)}% toward ${percentage < 0 ? leftName : rightName
-                                                }`}
-                                        </div>
+                      <div className="bias-bar">
 
-                                    </div>
-                                );
-                            })()}
-                        </div>
-                        <h3 className="result-title">
-                            {result.title}
-                        </h3>
+                        <div
+                          className="bias-fill"
+                          style={{
+                            left: percentage >= 0 ? "50%" : `${50 + percentage / 2}%`,
+                            width: `${Math.abs(percentage) / 2}%`
+                          }}
+                        ></div>
 
-                        <div className="keypoints-section">
-                            <h4>Top 5 Key Points</h4>
-                            <ul className="keypoints-list">
-                                {result.key_points.map((point, index) => (
-                                    <li key={index}>{point}</li>
-                                ))}
-                            </ul>
-                        </div>
+                        <div
+                          className="bias-indicator"
+                          style={{
+                            left: `${50 + percentage / 2}%`
+                          }}
+                        ></div>
+
+                      </div>
+
+                      <div className="bias-percentage">
+                        {percentage === 0
+                          ? "Neutral"
+                          : `${Math.abs(percentage)}% toward ${
+                              percentage < 0 ? leftName : rightName
+                            }`}
+                      </div>
+
                     </div>
-                )}
+                  );
+                })()}
 
-                {!isLoggedIn && (
-                    <p className="usage-info">
-                        Free uses remaining: {MAX_FREE_USES - usage}
-                    </p>
-                )}
+              </div>
+            )}
 
+            {/* ================= KEY POINTS ================= */}
+            {result.key_points && (
+              <div className="keypoints-section">
+                <h4>Top 5 Key Points</h4>
+                <ul className="keypoints-list">
+                  {result.key_points.map((point, index) => (
+                    <li key={index}>{point}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-            </div>
-        </div>
-    );
+          </div>
+        )}
+
+        {!isLoggedIn && (
+          <p className="usage-info">
+            Free uses remaining: {MAX_FREE_USES - usage}
+          </p>
+        )}
+
+      </div>
+    </div>
+  );
 };
